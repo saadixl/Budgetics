@@ -1,228 +1,371 @@
-import { useState, useEffect } from "react";
-import Container from "react-bootstrap/Container";
-import Row from "react-bootstrap/Row";
-import Col from "react-bootstrap/Col";
-import { ToastContainer } from "react-toastify";
-import AddModal from "./AddModal";
-import Header from "./Header";
-import CategoryEditor from "./CategoryEditor";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { watchAuth } from "../services/auth";
+import { deleteExpense, restoreExpense, subscribeInstances, subscribeTemplates } from "../services/api";
+import { summarize } from "../lib/summary";
+import { money } from "../lib/format";
+import Icon, { BrandMark } from "./Icons";
+import { ToastProvider, useToast } from "./ui";
+import Login from "./Login";
+import Topbar from "./Topbar";
+import Overview from "./Overview";
 import CategoryCard from "./CategoryCard";
-import CategoryDetailModal from "./CategoryDetailModal";
-import { AllBudgetsChart } from "./Chart";
-import {
-  getCurrentMonthsBudgets,
-  updateCurrent,
-  resetMonth,
-  updateBudget,
-  archiveMonth,
-  getBudgetTemplate,
-  updateBudgetTemplate,
-  deleteBudget,
-} from "../services/api";
-import { showAlert, getChartData } from "../services/utils";
-import { signInWithGoogle } from "../services/auth";
-import "react-toastify/dist/ReactToastify.css";
+import Activity from "./Activity";
+import Breakdown from "./Breakdown";
+import ExpenseSheet from "./ExpenseSheet";
+import CategorySheet from "./CategorySheet";
+import BudgetEditor from "./BudgetEditor";
+import NewPeriodSheet from "./NewPeriodSheet";
+import Plans from "./Plans";
+import PlanSheet from "./PlanSheet";
+import PlanEditor from "./PlanEditor";
+import ContributionSheet from "./ContributionSheet";
+import { ConfirmSheet } from "./ui";
+import { deletePlan, restorePlan, subscribePlans } from "../services/plans";
+import { summarizePlans } from "../lib/plans";
 
-function App() {
-  const [selectedBudgetType, setSelectedBudgetType] = useState("");
-  const [budgetTypes, setBudgetTypes] = useState({});
-  const [amount, setAmount] = useState(0);
-  const [totalBalance, setTotalBalance] = useState(0);
-  const [description, setDescription] = useState("Unknown expense");
-  const [currentUser, setCurrentUser] = useState();
-  const [currentUid, setCurrentUid] = useState();
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [showCategoryEditorModal, setShowCategoryEditorModal] = useState(false);
-  const [showCategoryDetailModal, setShowCategoryDetailModal] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState(null);
-  const [remoteBudgets, setRemoteBudgets] = useState([]);
-  const [dirtyBudgetUpdate, setDirtyBudgetUpdate] = useState(Date.now());
-
-  const cleanUpOldData = () => {
-    setBudgetTypes({});
-    setSelectedBudgetType("");
-    setAmount(0);
-    setDescription("Unknown expense");
-    setCurrentUser();
-    setCurrentUid();
-    localStorage.removeItem("currentUser");
-  };
-
+// The open tab lives in the URL hash (#plans) so a refresh or the back button keeps your place.
+function useTab() {
+  const read = () => (window.location.hash === "#plans" ? "plans" : "budgets");
+  const [tab, setTab] = useState(read);
   useEffect(() => {
-    let cachedCurrentUser = localStorage.getItem("currentUser");
-    cachedCurrentUser = JSON.parse(cachedCurrentUser) || {};
-    if (cachedCurrentUser && cachedCurrentUser.uid) {
-      setCurrentUser(cachedCurrentUser);
-    }
+    const onHash = () => setTab(read());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
   }, []);
+  const go = useCallback((t) => {
+    if (t === read()) return;
+    window.location.hash = t === "plans" ? "plans" : "";
+    if (t === "budgets") window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    setTab(t);
+    window.scrollTo({ top: 0 });
+  }, []);
+  return [tab, go];
+}
 
+function useNow() {
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    if (currentUser && currentUser.uid) {
-      setCurrentUid(currentUser.uid);
-    }
-  }, [currentUser]);
+    const tick = () => setNow(new Date());
+    const t = setInterval(tick, 60 * 1000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
+  return now;
+}
 
-  useEffect(() => {
-    getCurrentMonthsBudgets(currentUid, setBudgetTypes, setTotalBalance);
-    getBudgetTemplate(currentUid, setRemoteBudgets);
-  }, [currentUid, dirtyBudgetUpdate]);
-
-  const handleAmountChange = (e) => {
-    setAmount(e.target.value);
-  };
-
-  const handleDescriptionChange = (e) => {
-    setDescription(e.target.value);
-  };
-
-  const handleTrackExpenseClick = () => {
-    if (selectedBudgetType && amount) {
-      updateCurrent(currentUid, {
-        amount:
-          parseFloat(amount) +
-          parseFloat(
-            (budgetTypes[selectedBudgetType] &&
-              budgetTypes[selectedBudgetType].current) ||
-              0,
-          ),
-        description,
-        amountForHistory: parseFloat(amount),
-        budget: selectedBudgetType,
-      });
-      showAlert("New expense added");
-      setDirtyBudgetUpdate(Date.now());
-    }
-  };
-
-  const handleCategoryCardClick = (category) => {
-    setSelectedCategory(category);
-    setSelectedBudgetType(category.key);
-    setShowCategoryDetailModal(true);
-  };
-
-  const handleCategoryDetailModalClose = () => {
-    setShowCategoryDetailModal(false);
-    setSelectedCategory(null);
-  };
-
-  const handleAddExpenseFromCategory = (categoryKey) => {
-    setSelectedBudgetType(categoryKey);
-    setShowCategoryDetailModal(false);
-    setShowAddModal(true);
-  };
-
-  const handleResetMonth = () => {
-    const confirm = window.confirm("Do you want to reset the month?");
-    if (confirm) {
-      resetMonth(currentUid);
-      showAlert("Month reset completed", "warning");
-    }
-  };
-
-  const handleArchiveMonth = () => {
-    const confirm = window.confirm(
-      "Do you want to save this months data in archive?",
-    );
-    if (confirm) {
-      archiveMonth(currentUid);
-      showAlert("Current months data archived");
-    }
-  };
-
-  const handleLoginClick = () => {
-    signInWithGoogle(setCurrentUser);
-  };
-
-  const handleShowBudgetEditor = () => {
-    setShowCategoryEditorModal(true);
-  };
-
-  const chartData = getChartData(budgetTypes);
-
+export default function App() {
   return (
-    <Container className="main-container" style={{ maxWidth: '1200px', margin: '0 auto', paddingTop: '24px', paddingBottom: '40px', position: 'relative' }}>
-      <Row style={{ gap: '0' }}>
-        <Header
-          currentUser={currentUser}
-          handleLoginClick={handleLoginClick}
-          cleanUpOldData={cleanUpOldData}
-          handleResetMonth={handleResetMonth}
-          handleArchiveMonth={handleArchiveMonth}
-          handleShowBudgetEditor={handleShowBudgetEditor}
-          budgetTypes={budgetTypes}
-        />
-        <AddModal
-          show={showAddModal}
-          onHide={() => {
-            setShowAddModal(false);
-          }}
-          handleAmountChange={handleAmountChange}
-          handleDescriptionChange={handleDescriptionChange}
-          handleTrackExpenseClick={handleTrackExpenseClick}
-          selectedBudgetType={selectedBudgetType}
-          setSelectedBudgetType={setSelectedBudgetType}
-          remoteBudgets={remoteBudgets}
-        />
-        <CategoryEditor
-          uid={currentUid}
-          show={showCategoryEditorModal}
-          remoteBudgets={remoteBudgets}
-          setDirtyBudgetUpdate={setDirtyBudgetUpdate}
-          updateBudgetTemplate={updateBudgetTemplate}
-          onHide={() => {
-            setShowCategoryEditorModal(false);
-          }}
-          deleteBudget={deleteBudget}
-        />
-        <ToastContainer />
-        {remoteBudgets && remoteBudgets.length > 0 ? (
-          <Row className="category-cards-row">
-            {remoteBudgets.map((category) => {
-              const budgetData = budgetTypes[category.key] || {};
-              return (
-                <Col key={category.key} xs={12} sm={6} md={6} lg={4} xl={3} className="mb-3">
-                  <CategoryCard
-                    category={category}
-                    budgetData={budgetData}
-                    onClick={() => handleCategoryCardClick(category)}
-                  />
-                </Col>
-              );
-            })}
-          </Row>
-        ) : (
-          <Col xs={12}>
-            <AllBudgetsChart
-              title="Current months statistics for all budgets"
-              chartData={chartData}
-            />
-          </Col>
-        )}
-        {currentUser && currentUid && remoteBudgets && remoteBudgets.length > 0 && (
-          <button
-            className="fab-add-expense"
-            onClick={() => setShowAddModal(true)}
-            aria-label="Add expense"
-          >
-            <i className="fa-solid fa-plus"></i>
-          </button>
-        )}
-        {selectedCategory && (
-          <CategoryDetailModal
-            show={showCategoryDetailModal}
-            onHide={handleCategoryDetailModalClose}
-            category={selectedCategory}
-            budgetData={budgetTypes[selectedCategory.key]}
-            remoteBudgets={remoteBudgets}
-            budgetTypes={budgetTypes}
-            currentUid={currentUid}
-            setDirtyBudgetUpdate={setDirtyBudgetUpdate}
-            onAddExpense={handleAddExpenseFromCategory}
-          />
-        )}
-      </Row>
-    </Container>
+    <ToastProvider>
+      <Root />
+    </ToastProvider>
   );
 }
 
-export default App;
+function Root() {
+  const [user, setUser] = useState(undefined); // undefined while Firebase restores the session
+  useEffect(() => watchAuth((u) => setUser(u || null)), []);
+
+  if (user === undefined) return <Splash />;
+  if (!user) return <Login />;
+  return <Dashboard key={user.uid} user={user} />;
+}
+
+function Splash() {
+  return (
+    <div className="splash">
+      <BrandMark size={52} />
+    </div>
+  );
+}
+
+function Dashboard({ user }) {
+  const uid = user.uid;
+  const toast = useToast();
+  const now = useNow();
+  const [templates, setTemplates] = useState(null);
+  const [instances, setInstances] = useState(null);
+
+  const [expense, setExpense] = useState(null); // { mode: 'add', budget } | { mode: 'edit', entry }
+  const [categoryKey, setCategoryKey] = useState(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [periodOpen, setPeriodOpen] = useState(false);
+  const [tab, setTab] = useTab();
+  const [plansRaw, setPlansRaw] = useState(null);
+  const [planId, setPlanId] = useState(null);
+  const [contribution, setContribution] = useState(null); // { planId, entry? }
+  const [planEditor, setPlanEditor] = useState(null); // { plan?, idea? }
+  const [planToDelete, setPlanToDelete] = useState(null);
+  useEffect(() => subscribePlans(uid, setPlansRaw), [uid]);
+  const plansData = useMemo(() => (plansRaw ? summarizePlans(plansRaw, now.getTime()) : null), [plansRaw, now]);
+  const planById = (id) => plansData?.plans.find((p) => p.id === id) || null;
+  const openPlan = planById(planId);
+  const newPlan = useCallback((idea) => setPlanEditor({ idea }), []);
+
+  useEffect(() => subscribeTemplates(uid, setTemplates), [uid]);
+  useEffect(() => subscribeInstances(uid, setInstances), [uid]);
+
+  const data = useMemo(
+    () => (templates && instances ? summarize(templates, instances, now) : null),
+    [templates, instances, now],
+  );
+  const hasBudgets = data && data.categories.length > 0;
+
+  const openAdd = useCallback((budget) => setExpense({ mode: "add", budget }), []);
+  const openEdit = useCallback((entry) => setExpense({ mode: "edit", entry }), []);
+
+  // "N" or "A" adds an expense from anywhere (when not typing).
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable) return;
+      if (document.querySelector(".sheet-root")) return;
+      if (e.key !== "n" && e.key !== "a") return;
+      if (tab === "plans") {
+        e.preventDefault();
+        newPlan();
+      } else if (hasBudgets) {
+        e.preventDefault();
+        openAdd();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [hasBudgets, openAdd, tab, newPlan]);
+
+  const confirmDeletePlan = async () => {
+    const p = planToDelete;
+    const raw = plansRaw.find((x) => x.id === p.id);
+    setPlanToDelete(null);
+    setPlanId(null);
+    await deletePlan(uid, p.id);
+    toast(`Deleted ${p.title}`, { action: { label: "Undo", icon: "undo", onClick: () => restorePlan(uid, raw) } });
+  };
+
+  const titleOf = (key) => data?.categories.find((c) => c.key === key)?.title || "budget";
+
+  const handleDelete = async (entry) => {
+    const saved = { amount: entry.amount, description: entry.description, timestamp: entry.timestamp };
+    await deleteExpense(uid, { budget: entry.budget, key: entry.id });
+    toast(`Deleted ${money(entry.amount)} from ${titleOf(entry.budget)}`, {
+      action: {
+        label: "Undo",
+        icon: "undo",
+        onClick: () => restoreExpense(uid, { budget: entry.budget, key: entry.id, entry: saved }),
+      },
+    });
+  };
+
+  const category = data && categoryKey ? data.categories.find((c) => c.key === categoryKey) : null;
+
+  return (
+    <div className="app">
+      <Topbar
+        user={user}
+        period={tab === "budgets" ? data?.period : null}
+        tab={tab}
+        onTab={setTab}
+        onAdd={tab === "plans" ? () => newPlan() : hasBudgets ? () => openAdd() : null}
+        addLabel={tab === "plans" ? "New plan" : "Add expense"}
+        onEditBudgets={() => setEditorOpen(true)}
+        onNewPeriod={hasBudgets ? () => setPeriodOpen(true) : null}
+      />
+
+      <main className="main">
+        {tab === "plans" ? (
+          !plansData ? (
+            <DashboardSkeleton />
+          ) : (
+            <Plans
+              data={plansData}
+              now={now.getTime()}
+              onOpen={setPlanId}
+              onCreate={newPlan}
+              onContribute={(id) => setContribution({ planId: id })}
+            />
+          )
+        ) : !data ? (
+          <DashboardSkeleton />
+        ) : !hasBudgets ? (
+          <Onboarding name={user.displayName} onStart={() => setEditorOpen(true)} />
+        ) : (
+          <div className="page">
+            <Overview data={data} firstName={(user.displayName || "").split(" ")[0]} />
+
+            <section className="section">
+              <div className="section-head">
+                <h2>Budgets</h2>
+                <span className="section-meta">
+                  {data.totals.overCount > 0
+                    ? `${data.totals.overCount} over budget`
+                    : `${data.categories.length} categories`}
+                </span>
+                <span className="spacer" />
+                <button className="btn sm ghost" onClick={() => setEditorOpen(true)}>
+                  <Icon name="sliders" size={15} /> Edit
+                </button>
+              </div>
+              <div className="cat-grid">
+                {data.categories.map((c) => (
+                  <CategoryCard key={c.key} category={c} onOpen={() => setCategoryKey(c.key)} onAdd={() => openAdd(c.key)} />
+                ))}
+              </div>
+            </section>
+
+            <div className="split">
+              <section className="section">
+                <div className="section-head">
+                  <h2>Recent activity</h2>
+                  <span className="section-meta">{data.entries.length ? `${data.entries.length} expenses` : ""}</span>
+                </div>
+                <Activity
+                  entries={data.entries}
+                  categories={data.categories}
+                  now={now}
+                  limit={12}
+                  onSelect={openEdit}
+                  emptyAction={() => openAdd()}
+                />
+              </section>
+              <section className="section">
+                <div className="section-head">
+                  <h2>Where it went</h2>
+                </div>
+                <Breakdown data={data} onSelect={(key) => setCategoryKey(key)} />
+              </section>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {tab === "budgets" && hasBudgets && (
+        <button className="fab" onClick={() => openAdd()} aria-label="Add expense">
+          <Icon name="plus" size={22} strokeWidth={2.4} />
+          <span>Add expense</span>
+        </button>
+      )}
+      {tab === "plans" && plansData?.plans.length > 0 && (
+        <button className="fab" onClick={() => newPlan()} aria-label="New plan">
+          <Icon name="plus" size={22} strokeWidth={2.4} />
+          <span>New plan</span>
+        </button>
+      )}
+
+      {plansData && (
+        <>
+          <PlanSheet
+            open={!!openPlan}
+            plan={openPlan}
+            now={now.getTime()}
+            onClose={() => setPlanId(null)}
+            onContribute={() => setContribution({ planId })}
+            onEdit={() => setPlanEditor({ plan: openPlan })}
+            onDelete={() => setPlanToDelete(openPlan)}
+            onSelectEntry={(entry) => setContribution({ planId, entry })}
+          />
+          <ContributionSheet
+            open={!!contribution}
+            uid={uid}
+            plan={contribution ? planById(contribution.planId) : null}
+            entry={contribution?.entry}
+            now={now.getTime()}
+            onClose={() => setContribution(null)}
+          />
+          <PlanEditor
+            open={!!planEditor}
+            uid={uid}
+            plan={planEditor?.plan}
+            idea={planEditor?.idea}
+            onClose={() => setPlanEditor(null)}
+            onCreated={(id) => {
+              setPlanEditor(null);
+              setPlanId(id);
+            }}
+          />
+          <ConfirmSheet
+            open={!!planToDelete}
+            title={`Delete ${planToDelete?.title || "plan"}?`}
+            body={
+              planToDelete?.contributions.length
+                ? `Its ${planToDelete.contributions.length} deposits (${money(planToDelete.saved)} saved) are deleted with it. You can undo for a few seconds afterwards.`
+                : "You can undo for a few seconds afterwards."
+            }
+            confirmLabel="Delete plan"
+            danger
+            onConfirm={confirmDeletePlan}
+            onClose={() => setPlanToDelete(null)}
+          />
+        </>
+      )}
+
+      {data && (
+        <>
+          <CategorySheet
+            open={!!category}
+            category={category}
+            categories={data.categories}
+            period={data.period}
+            now={now}
+            uid={uid}
+            onClose={() => setCategoryKey(null)}
+            onAdd={() => openAdd(category.key)}
+            onSelectEntry={openEdit}
+          />
+          <ExpenseSheet
+            open={!!expense}
+            state={expense}
+            uid={uid}
+            categories={data.categories}
+            onClose={() => setExpense(null)}
+            onDelete={handleDelete}
+          />
+          <BudgetEditor
+            open={editorOpen}
+            uid={uid}
+            categories={data.categories}
+            onClose={() => setEditorOpen(false)}
+          />
+          <NewPeriodSheet open={periodOpen} uid={uid} data={data} onClose={() => setPeriodOpen(false)} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="page" aria-busy="true">
+      <div className="card skeleton" style={{ height: 260 }} />
+      <div className="cat-grid" style={{ marginTop: 40 }}>
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="card skeleton" style={{ height: 150 }} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Onboarding({ name, onStart }) {
+  const first = (name || "").split(" ")[0];
+  return (
+    <div className="onboarding page">
+      <div className="card onboarding-card">
+        <div className="onboarding-icon">
+          <Icon name="wallet" size={26} />
+        </div>
+        <p className="eyebrow">{first ? `Welcome, ${first}` : "Welcome"}</p>
+        <h1>Set up your monthly budgets</h1>
+        <p className="muted">
+          Pick the categories you spend on and how much each gets per period. Budgetics then tells you what's left,
+          what you can safely spend per day, and whether you're on pace.
+        </p>
+        <button className="btn primary lg" onClick={onStart} data-autofocus>
+          Create budgets <Icon name="arrowRight" size={17} />
+        </button>
+      </div>
+    </div>
+  );
+}

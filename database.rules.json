@@ -1,6 +1,81 @@
 {
   "rules": {
-    ".read": true,
-    ".write": true
+    // Each signed-in user can only read and write their own data. Server tools that use a
+    // service account (e.g. Citadel's data-ingestor) bypass these rules.
+    // Records are encrypted in the browser (src/lib/crypto.js), so the rules can only check that
+    // each record is an { iv, data } envelope, not what's inside it.
+    "budgetTemplates": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        "$budget": {
+          ".validate": "newData.hasChildren(['iv', 'data'])",
+          "iv": { ".validate": "newData.isString() && newData.val().length <= 32" },
+          "data": { ".validate": "newData.isString() && newData.val().length <= 4000" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+    "budgetInstances": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        "$budget": {
+          "meta": {
+            ".validate": "newData.hasChildren(['iv', 'data'])",
+            "iv": { ".validate": "newData.isString() && newData.val().length <= 32" },
+            "data": { ".validate": "newData.isString() && newData.val().length <= 4000" },
+            "$other": { ".validate": false }
+          },
+          "history": {
+            "$entry": {
+              ".validate": "newData.hasChildren(['iv', 'data'])",
+              "iv": { ".validate": "newData.isString() && newData.val().length <= 32" },
+              "data": { ".validate": "newData.isString() && newData.val().length <= 4000" },
+              "$other": { ".validate": false }
+            }
+          },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+    "plans": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        "$plan": {
+          ".validate": "newData.hasChild('meta')",
+          "meta": {
+            ".validate": "newData.hasChildren(['iv', 'data'])",
+            "iv": { ".validate": "newData.isString() && newData.val().length <= 32" },
+            "data": { ".validate": "newData.isString() && newData.val().length <= 4000" },
+            "$other": { ".validate": false }
+          },
+          "contributions": {
+            "$entry": {
+              ".validate": "newData.hasChildren(['iv', 'data'])",
+              "iv": { ".validate": "newData.isString() && newData.val().length <= 32" },
+              "data": { ".validate": "newData.isString() && newData.val().length <= 4000" },
+              "$other": { ".validate": false }
+            }
+          },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+    "archives": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        "$year": {
+          "$month": {
+            ".validate": "newData.hasChildren(['iv', 'data'])",
+            "iv": { ".validate": "newData.isString() && newData.val().length <= 32" },
+            "data": { ".validate": "newData.isString()" },
+            "$other": { ".validate": false }
+          }
+        }
+      }
+    }
   }
 }

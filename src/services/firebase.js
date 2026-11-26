@@ -1,15 +1,7 @@
-// Import the functions you need from the SDKs you need
 import { initializeApp } from "firebase/app";
+import { connectDatabaseEmulator, getDatabase } from "firebase/database";
+import { connectAuthEmulator, getAuth, GoogleAuthProvider } from "firebase/auth";
 
-import { getDatabase } from "firebase/database";
-import { getAuth } from "firebase/auth";
-
-// import { getAnalytics } from "firebase/analytics";
-// TODO: Add SDKs for Firebase products that you want to use
-// https://firebase.google.com/docs/web/setup#available-libraries
-
-// Your web app's Firebase configuration
-// For Firebase JS SDK v7.20.0 and later, measurementId is optional
 const firebaseConfig = {
   apiKey: "AIzaSyDG4U1M-o7ITT7nLPyQPyZcB426Gxi-mQU",
   authDomain: "budgetics.firebaseapp.com",
@@ -22,8 +14,22 @@ const firebaseConfig = {
   measurementId: "G-2LC7PZWJRG",
 };
 
-// Initialize Firebase
 const app = initializeApp(firebaseConfig);
 export const db = getDatabase(app);
-export const auth = getAuth();
-// const analytics = getAnalytics(app);
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: "select_account" });
+
+// `npm run start:emu` points the app at local Auth + RTDB emulators (see `npm run emulators`).
+if (process.env.REACT_APP_USE_EMULATORS === "true") {
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+  connectDatabaseEmulator(db, "127.0.0.1", 9000);
+  // Lets browser tests sign in a fake emulator user without the Google popup.
+  window.__emulatorSignIn = (name = "Test User") =>
+    import("firebase/auth").then(({ signInWithCredential }) =>
+      signInWithCredential(
+        auth,
+        GoogleAuthProvider.credential(JSON.stringify({ sub: "test-user", email: "test@example.com", name })),
+      ),
+    );
+}
